@@ -15,6 +15,7 @@ it never gates them.
 """
 
 import asyncio
+import base64
 import json
 import logging
 import re
@@ -2245,6 +2246,30 @@ def _is_pkcs7_signature(name: Optional[str], content_type: Optional[str]) -> boo
     return "pkcs7-signature" in ct or nm.endswith(".p7s")
 
 
+def _deliver_bytes(ctx: Context, out: Dict[str, Any], mode: str,
+                   name: str, data: bytes) -> None:
+    """Finish a byte-returning mode: 'content' inlines the bytes (base64,
+    sent over MCP as one embedded resource), 'save' writes them to disk."""
+    if mode == "content":
+        max_mb = int(ctx.settings.ews_max_attachment_mb)
+        if len(data) > max_mb * 1024 * 1024:
+            raise ToolError(
+                "validation",
+                cap_message(
+                    f"Attachment {_safe_snippet(name)!r} ({len(data)} bytes) "
+                    f"exceeds the {max_mb} MB ceiling (EWS_MAX_ATTACHMENT_MB).",
+                    MAX_ERROR_MESSAGE_CHARS,
+                ),
+                hint="Use mode='save', or ask the operator to raise "
+                     "EWS_MAX_ATTACHMENT_MB.",
+            )
+        out["mode"] = "content"
+        out["content_base64"] = base64.b64encode(data).decode("ascii")
+        return
+    out["mode"] = "save"
+    out["saved_path"] = _save_attachment_file(ctx, name, data)
+
+
 def _save_attachment_file(ctx: Context, name: str, data: bytes) -> str:
     cleaned = re.sub(r"[^\w.\-]+", "_", name or "")
     cleaned = re.sub(r"\.{2,}", "_", cleaned).strip("._-")
@@ -2309,12 +2334,12 @@ async def _get_attachment(ctx: Context, message_id: str,
                           attachment: Optional[str] = None,
                           mode: str = "auto",
                           offset: int = 0) -> Dict[str, Any]:
-    if mode not in ("auto", "info", "text", "save"):
+    if mode not in ("auto", "info", "text", "save", "content"):
         raise ToolError(
             "validation",
             cap_message(
                 f"Invalid mode {_safe_snippet(mode)!r}; expected one of "
-                "auto, info, text, save.",
+                "auto, info, text, save, content.",
                 MAX_ERROR_MESSAGE_CHARS,
             ),
         )
@@ -2444,8 +2469,7 @@ async def _get_attachment(ctx: Context, message_id: str,
                         "characters."
                     )
                 return ("done", out)
-            out["mode"] = "save"
-            out["saved_path"] = _save_attachment_file(ctx, name, data)
+            _deliver_bytes(ctx, out, mode, name, data)
             return ("done", out)
 
         if pkcs7_sig:
@@ -2472,15 +2496,16 @@ async def _get_attachment(ctx: Context, message_id: str,
                     out["truncated"] = True
                     out["total_chars"] = len(text)
                 return ("done", out)
-            out["mode"] = "save"
-            out["saved_path"] = _save_attachment_file(ctx, name, data)
+            _deliver_bytes(ctx, out, mode, name, data)
             return ("done", out)
 
         if mode == "info":
             out["mode"] = "info"
             return ("done", out)
 
-        if mode == "save":
+        if mode in ("save", "content"):
+            if mode == "content":
+                _check_declared_ceiling(name, size)
             if is_item:
                 raise ToolError(
                     "validation",
@@ -2501,8 +2526,7 @@ async def _get_attachment(ctx: Context, message_id: str,
                     ),
                     hint="Use mode='info'.",
                 )
-            out["mode"] = "save"
-            out["saved_path"] = _save_attachment_file(ctx, name, data)
+            _deliver_bytes(ctx, out, mode, name, data)
             return ("done", out)
 
         doc_kind = "message" if is_item else detect_kind(name, content_type)
@@ -3020,7 +3044,10 @@ TOOLS: List[ToolSpec] = [
             "Exchange messages, HTML (.html/.htm), and plain text (.txt/.csv/"
             ".md/.log/.json or text/*; .msg is not supported); 'save' → write "
             "the bytes exclusively under DATA_DIR/attachments (adding -2, -3, "
-            "… rather than overwriting) and return saved_path; 'auto' "
+            "… rather than overwriting) and return saved_path; 'content' → "
+            "return the bytes in the result (over MCP as one embedded "
+            "resource, over REST as content_base64), within the same "
+            "EWS_MAX_ATTACHMENT_MB ceiling; 'auto' "
             "(default) → text for every supported document/text type, otherwise "
             "info plus a hint. An smime.p7m attachment (application/pkcs7-mime) "
             "is sniffed and reported as `smime_type: signed|enveloped` — signed "
@@ -3043,7 +3070,7 @@ TOOLS: List[ToolSpec] = [
                                "draft tools (e.g. 'a1'). Optional only when "
                                "the message has exactly one attachment.",
             },
-            "mode": {"type": "string", "enum": ["auto", "info", "text", "save"],
+            "mode": {"type": "string", "enum": ["auto", "info", "text", "save", "content"],
                      "default": "auto"},
             "offset": {
                 "type": "integer",

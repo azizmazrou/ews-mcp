@@ -4689,3 +4689,46 @@ def test_parent_treats_the_childs_answer_as_hostile():
         assert caught.value.code == "validation", raw[:60]
         assert caught.value.message == extract_worker.WORKER_LIMIT_ERROR_MESSAGE, raw[:60]
 
+
+
+# --- get_attachment: mode="content" (bytes as an MCP embedded resource) ------
+
+
+def test_get_attachment_content_returns_base64_and_writes_nothing(tmp_path):
+    import base64
+    payload = b"%PDF-1.7\n\x00\x01binary"
+    item = _msg("RAW-A=", attachments=[
+        _att("contract.pdf", payload, "application/pdf"),
+    ])
+    account = _account()
+    account.fetch = MagicMock(return_value=[item])
+    ctx = _ctx(tmp_path, account)
+    res = _run(ctx, "get_attachment", message_id="RAW-A=", mode="content")
+    assert res["ok"] is True
+    assert res["mode"] == "content"
+    assert res["name"] == "contract.pdf"
+    assert res["content_type"] == "application/pdf"
+    assert base64.b64decode(res["content_base64"]) == payload
+    assert "saved_path" not in res
+    assert not (tmp_path / "data" / "attachments").exists()
+
+
+def test_get_attachment_invalid_mode_lists_content(tmp_path):
+    ctx = _ctx(tmp_path, _account())
+    res = _run(ctx, "get_attachment", message_id="RAW-A=", mode="bogus")
+    assert res["ok"] is False
+    assert "content" in res["error"]["message"]
+
+
+def test_get_attachment_content_respects_ceiling(tmp_path):
+    item = _msg("RAW-A=", attachments=[
+        _att("big.bin", b"x" * (1024 * 1024 + 1), "application/octet-stream"),
+    ])
+    account = _account()
+    account.fetch = MagicMock(return_value=[item])
+    ctx = _ctx(tmp_path, account)
+    ctx.settings.ews_max_attachment_mb = 1
+    res = _run(ctx, "get_attachment", message_id="RAW-A=", mode="content")
+    assert res["ok"] is False
+    assert res["error"]["code"] == "validation"
+    assert "EWS_MAX_ATTACHMENT_MB" in res["error"]["message"]

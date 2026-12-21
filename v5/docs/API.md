@@ -147,13 +147,13 @@ Rebuild the conversation containing the given message id: Inbox and Sent are mer
 
 #### `get_attachment` — read (min tier: read)
 
-Read one attachment of a message. mode='info' → metadata only; 'text' → extracted text in memory (up to 20000 chars from `offset`, with `total_chars`, `next_offset` when more follows, `extracted_from`, and `pages`/`slides`/`sheets` count) for PDF (.pdf, requires ews-mcp[extract]), Word (.docx/.docm), Excel (.xlsx/.xlsm), PowerPoint (.pptx/.pptm), RFC-822 (.eml), attached Exchange messages, HTML (.html/.htm), and plain text (.txt/.csv/.md/.log/.json or text/*; .msg is not supported); 'save' → write the bytes exclusively under DATA_DIR/attachments (adding -2, -3, … rather than overwriting) and return saved_path; 'auto' (default) → text for every supported document/text type, otherwise info plus a hint. An smime.p7m attachment (application/pkcs7-mime) is sniffed and reported as `smime_type: signed|enveloped` — signed is NOT encrypted (auto decodes as text, cert/signature bytes show as replacement chars); enveloped IS encrypted (auto stays info; content is unrecoverable without the recipient's private key). When the message has several attachments you MUST pick one via `attachment` (a file name, a zero-based index as a string, or the `id` returned by the draft tools).
+Read one attachment of a message. mode='info' → metadata only; 'text' → extracted text in memory (up to 20000 chars from `offset`, with `total_chars`, `next_offset` when more follows, `extracted_from`, and `pages`/`slides`/`sheets` count) for PDF (.pdf, requires ews-mcp[extract]), Word (.docx/.docm), Excel (.xlsx/.xlsm), PowerPoint (.pptx/.pptm), RFC-822 (.eml), attached Exchange messages, HTML (.html/.htm), and plain text (.txt/.csv/.md/.log/.json or text/*; .msg is not supported); 'save' → write the bytes exclusively under DATA_DIR/attachments (adding -2, -3, … rather than overwriting) and return saved_path; 'content' → return the bytes in the result (over MCP as one embedded resource, over REST as content_base64), within the same EWS_MAX_ATTACHMENT_MB ceiling; 'auto' (default) → text for every supported document/text type, otherwise info plus a hint. An smime.p7m attachment (application/pkcs7-mime) is sniffed and reported as `smime_type: signed|enveloped` — signed is NOT encrypted (auto decodes as text, cert/signature bytes show as replacement chars); enveloped IS encrypted (auto stays info; content is unrecoverable without the recipient's private key). When the message has several attachments you MUST pick one via `attachment` (a file name, a zero-based index as a string, or the `id` returned by the draft tools).
 
 | parameter | type | required | description |
 |---|---|---|---|
 | `message_id` | string | yes | Message id (m-alias or raw). |
 | `attachment` | string | no | Attachment file name, zero-based index as a string (e.g. '0'), or `id` returned by the draft tools (e.g. 'a1'). Optional only when the message has exactly one attachment. |
-| `mode` | string | no | (one of: `auto`, `info`, `text`, `save`; default `auto`) |
+| `mode` | string | no | (one of: `auto`, `info`, `text`, `save`, `content`; default `auto`) |
 | `offset` | integer | no | Character offset for reading extracted text in parts (pass the returned next_offset for the next chunk). (default `0`) |
 
 #### `get_mailbox_overview` — read (min tier: read)
@@ -1375,6 +1375,7 @@ reads `attachment` in this order:
 | `"info"` | Metadata only (`{ok, name, size_bytes, content_type, mode: "info"}`) without downloading bytes (except `.p7m` `<= 5` MiB sniffed for `smime_type`). | Metadata (`mode: "info"`). | Metadata (`mode: "info"`). |
 | `"text"` | Extracts up to `20,000` chars (`_TEXT_CAP`) from `offset`. | Fails with `validation` + `hint` listing supported types. | Returns `mode: "info"` + `note` and `hint` advising `mode='save'`. |
 | `"save"` | Writes raw bytes as Exchange delivers them under `DATA_DIR/attachments` and returns `saved_path` (attached Exchange items have no file bytes and fail with `validation`). | Writes bytes and returns `saved_path`. | Writes `.msg` bytes and returns `saved_path`. |
+| `"content"` | Returns the raw bytes in the result: over MCP as one embedded resource (`BlobResourceContents`, uri `ews://attachment/<name>`) next to the JSON metadata, over REST as `content_base64`. Refuses above `EWS_MAX_ATTACHMENT_MB`; attached Exchange items have no file bytes and fail with `validation`. Writes nothing to disk. | Same. | Same (`.msg` bytes). |
 
 ### Supported types (`mode="auto"` and `mode="text"`)
 

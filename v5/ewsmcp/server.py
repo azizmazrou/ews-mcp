@@ -1,10 +1,13 @@
 """MCP wiring: low-level Server, annotations, structured output, lifecycle."""
 
 import asyncio
+import json
 import logging
+from urllib.parse import quote
 from typing import Any, Dict, List, Optional
 
 from mcp.server import Server
+from mcp import types
 from mcp.types import Tool, ToolAnnotations
 
 from .audit import AuditLog
@@ -282,9 +285,36 @@ def build_mcp_server(ctx: Context) -> Server:
                 "message": f"Unknown tool: {name}",
                 "hint": f"Available: {', '.join(sorted(ctx.registry))}",
             }}
-        return await dispatch(ctx, spec, dict(arguments or {}), transport="mcp")
+        return to_mcp_result(
+            await dispatch(ctx, spec, dict(arguments or {}), transport="mcp"))
 
     return server
+
+
+def to_mcp_result(result: Any) -> Any:
+    """Shape a dispatch result for MCP.
+
+    A ``get_attachment`` result in mode 'content' carries the bytes as
+    ``content_base64``; over MCP they travel once, as an embedded resource
+    next to the JSON metadata, instead of inside the JSON text.
+    """
+    if not (isinstance(result, dict) and result.get("mode") == "content"
+            and isinstance(result.get("content_base64"), str)):
+        return result
+    structured = dict(result)
+    blob = structured.pop("content_base64")
+    name = structured.get("name") or "attachment"
+    resource = types.EmbeddedResource(
+        type="resource",
+        resource=types.BlobResourceContents(
+            uri=f"ews://attachment/{quote(name, safe='')}",
+            mimeType=structured.get("content_type") or "application/octet-stream",
+            blob=blob,
+        ),
+    )
+    text = types.TextContent(type="text",
+                             text=json.dumps(structured, ensure_ascii=False))
+    return [text, resource], structured
 
 
 async def run_stdio(settings: Settings) -> None:
