@@ -153,6 +153,7 @@ PINS = {
     FolderCollection.get_folders: ["self", "additional_fields"],
     Root.get_default_folder: ["self", "folder_cls"],
     Root.get_folder: ["self", "folder"],
+    Root.clear_cache: ["self"],
     # --- inbox rules (gateway.rules + tools.rules; exchangelib 5.6.0)
     Account.create_rule: ["self", "rule"],
     Account.set_rule: ["self", "rule"],
@@ -249,6 +250,19 @@ def test_protocol_cache_is_evictable():
     fresh session + auth negotiation; closing the protocol alone hands
     the same wedged instance back on the next build."""
     assert callable(getattr(CachingProtocol, "clear_cache", None))
+
+
+def test_root_clear_cache_evicts_subfolders_while_refresh_does_not():
+    """RootOfHierarchy caches the folder tree in ``_subfolders``; BaseFolder.refresh()
+    only refreshes scalar fields on the root folder and leaves ``_subfolders`` intact.
+    clear_folder_cache() relies on ``Root.clear_cache()`` to evict it (#169)."""
+    root = Root(id="ROOT-ID", changekey="CK-1")
+    root._subfolders = {"ROOT-ID": root}
+    assert root._subfolders is not None
+    # BaseFolder.refresh is not overridden by RootOfHierarchy to clear _subfolders.
+    assert Root.refresh is Folder.refresh
+    root.clear_cache()
+    assert root._subfolders is None
 
 
 def test_flag_status_extended_property_pin():

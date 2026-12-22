@@ -360,6 +360,7 @@ class EWSGateway:
         self.last_connection_error: Optional[str] = None
         self._folder_cache: Dict[str, Any] = {}
         self._folder_cache_ts = 0.0
+        self._folder_tree_loaded = False
         if settings.ews_insecure_skip_verify:
             BaseProtocol.HTTP_ADAPTER_CLS = NoVerifyHTTPAdapter
             logger.warning("TLS verification DISABLED for Exchange traffic")
@@ -438,6 +439,7 @@ class EWSGateway:
             logger.debug("protocol cache clear failed: %s", e)
         self._folder_cache.clear()
         self._folder_cache_ts = 0.0
+        self._folder_tree_loaded = False
 
     def _handle_auth_rejection(
         self, exc: UnauthorizedError, thread_breaker_before: int
@@ -611,11 +613,33 @@ class EWSGateway:
 
     # ------------------------------------------------------------- folders
 
+    def clear_folder_cache(self, account: Account) -> None:
+        """Evict exchangelib's RootOfHierarchy._subfolders cache and our
+        in-process folder map so the next walk/lookup queries Exchange."""
+        root = getattr(account, "root", None)
+        clear = getattr(root, "clear_cache", None)
+        if callable(clear):
+            clear()
+        self._folder_cache = {}
+        self._folder_cache_ts = 0.0
+        self._folder_tree_loaded = False
+
+    def mark_folder_tree_loaded(self) -> None:
+        """Record that ``account.root._subfolders`` has been populated outside
+        ``_folder_map`` (e.g. by ``list_folders`` or background sync)."""
+        self._folder_tree_loaded = True
+
     def _folder_map(self, account: Account) -> Dict[str, Any]:
         """{raw_id|lower_path: Folder} cache, rebuilt every 300s (sync)."""
         now = self._now()
         if self._folder_cache and now - self._folder_cache_ts < 300:
             return self._folder_cache
+        if self._folder_cache or self._folder_tree_loaded:
+            root = getattr(account, "root", None)
+            clear = getattr(root, "clear_cache", None)
+            if callable(clear):
+                clear()
+            self._folder_tree_loaded = False
         cache: Dict[str, Any] = {}
         try:
             for folder in account.msg_folder_root.walk():
@@ -675,8 +699,15 @@ class EWSGateway:
             key = aliaser.resolve(key)  # f12 → raw id; raw/path pass through
         except KeyError as e:
             raise ToolError("validation", str(e.args[0] if e.args else e))
+        was_cached = bool(
+            self._folder_cache and self._now() - self._folder_cache_ts < 300
+        )
         cache = self._folder_map(account)
         folder = cache.get(key) or cache.get(key.lower())
+        if folder is None and was_cached:
+            self.clear_folder_cache(account)
+            cache = self._folder_map(account)
+            folder = cache.get(key) or cache.get(key.lower())
         if folder is None:
             raise ToolError(
                 "not_found", f"No folder matches {ref!r}.",

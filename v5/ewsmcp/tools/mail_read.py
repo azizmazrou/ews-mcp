@@ -701,6 +701,16 @@ async def _list_folders(ctx: Context, parent: Optional[str] = None, depth: int =
                           "cache", as_of)
 
     def work(account: Any) -> List[Dict[str, Any]]:
+        # Evict exchangelib's RootOfHierarchy._subfolders cache so live walks
+        # pick up newly created/renamed folders and updated counts (#169).
+        clear_folder_cache = getattr(ctx.gateway, "clear_folder_cache", None)
+        if callable(clear_folder_cache):
+            clear_folder_cache(account)
+        else:
+            account_root = getattr(account, "root", None)
+            clear = getattr(account_root, "clear_cache", None)
+            if callable(clear):
+                clear()
         root = (ctx.gateway.resolve_folder(account, parent, ctx.aliaser)
                 if parent else account.msg_folder_root)
         wk_by_raw_id: Dict[Any, str] = {}
@@ -767,6 +777,9 @@ async def _list_folders(ctx: Context, parent: Optional[str] = None, depth: int =
                 walk(child, level + 1, path, ancestors | {id(child)})
 
         walk(root, 1, start_prefix, frozenset({id(root)}))
+        mark_loaded = getattr(ctx.gateway, "mark_folder_tree_loaded", None)
+        if callable(mark_loaded):
+            mark_loaded()
         return rows
 
     rows = await ctx.gateway.call(work)
