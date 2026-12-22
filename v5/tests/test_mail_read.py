@@ -919,6 +919,49 @@ def test_list_folders_depth_and_include_empty(tmp_path):
     assert [row["name"] for row in res["items"]] == ["Inbox"]
 
 
+def test_list_folders_live_evicts_folder_cache_for_new_and_renamed_folders(tmp_path):
+    """Live list_folders clears exchangelib's RootOfHierarchy._subfolders so new
+    folders, renamed folders, and updated counts appear without restarting (#169)."""
+    server_children = [_folder("FLD-INBOX=", "Inbox", total=5, unread=2)]
+    cached = {"children": None, "clears": 0}
+
+    def clear_cache():
+        cached["clears"] += 1
+        cached["children"] = None
+
+    class _CachingMsgRoot:
+        id = "FLD-ROOT="
+        name = "root"
+
+        @property
+        def children(self):
+            if cached["children"] is None:
+                cached["children"] = list(server_children)
+            return list(cached["children"])
+
+    account = _account()
+    account.root = SimpleNamespace(clear_cache=clear_cache)
+    account.msg_folder_root = _CachingMsgRoot()
+    ctx = _ctx(tmp_path, account)
+
+    first = _run(ctx, "list_folders")
+    assert first["ok"] is True
+    assert [(r["name"], r["total"]) for r in first["items"]] == [("Inbox", 5)]
+
+    # Simulate external folder rename, new folder creation, and count update.
+    server_children[:] = [
+        _folder("FLD-INBOX=", "Inbox", total=8, unread=4),
+        _folder("FLD-NEW=", "Invoices 2026", total=1, unread=1),
+    ]
+    second = _run(ctx, "list_folders", fresh=True)
+    assert second["ok"] is True
+    assert cached["clears"] == 2
+    assert [(r["name"], r["total"]) for r in second["items"]] == [
+        ("Inbox", 8),
+        ("Invoices 2026", 1),
+    ]
+
+
 def test_check_messages_whole_word_and_missing(tmp_path):
     inbox = _Query([
         _neutral_msg("RAW-0=", "Review RFP-123 draft"),

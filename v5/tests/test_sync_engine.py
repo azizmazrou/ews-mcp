@@ -187,6 +187,58 @@ def test_slow_lane_syncs_folders_calendar_tasks(tmp_path):
     assert store.get_sync_state("item:tasks") == "TT-1"
 
 
+def test_slow_lane_clears_folder_cache_before_walking_hierarchy(tmp_path):
+    account = _account()
+    server_children = [
+        SimpleNamespace(
+            id="F-IN", name="Inbox", children=[], total_count=5,
+            unread_count=2, folder_class="IPF.Note",
+        ),
+    ]
+    cached = {"children": None, "clears": 0}
+
+    def clear_cache():
+        cached["clears"] += 1
+        cached["children"] = None
+
+    class _CachingMsgRoot:
+        id = "F-ROOT"
+        name = "root"
+
+        @property
+        def children(self):
+            if cached["children"] is None:
+                cached["children"] = list(server_children)
+            return list(cached["children"])
+
+    account.root = SimpleNamespace(clear_cache=clear_cache)
+    account.msg_folder_root = _CachingMsgRoot()
+    account.inbox = FakeFolder("inbox")
+    account.inbox.id = "F-IN"
+    account.calendar = SimpleNamespace(view=lambda **kw: [])
+
+    engine, store = _engine(tmp_path, account)
+    engine._sync_slow_lane(account)
+    assert {r["path"]: r["total"] for r in store.folder_rows()} == {"Inbox": 5}
+
+    server_children[:] = [
+        SimpleNamespace(
+            id="F-IN", name="Inbox", children=[], total_count=9,
+            unread_count=3, folder_class="IPF.Note",
+        ),
+        SimpleNamespace(
+            id="F-NEW", name="Clients", children=[], total_count=1,
+            unread_count=0, folder_class="IPF.Note",
+        ),
+    ]
+    engine._sync_slow_lane(account)
+    assert cached["clears"] == 2
+    assert {r["path"]: r["total"] for r in store.folder_rows()} == {
+        "Inbox": 9,
+        "Clients": 1,
+    }
+
+
 def test_all_day_one_day_and_three_day_events_appear_on_every_covered_day(tmp_path):
     one_day = SimpleNamespace(
         id="EV-1D",

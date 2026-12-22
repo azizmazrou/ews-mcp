@@ -286,7 +286,18 @@ class SyncEngine:
                 walk(child, path)
 
         try:
+            clear_folder_cache = getattr(self.gateway, "clear_folder_cache", None)
+            if callable(clear_folder_cache):
+                clear_folder_cache(account)
+            else:
+                account_root = getattr(account, "root", None)
+                clear = getattr(account_root, "clear_cache", None)
+                if callable(clear):
+                    clear()
             walk(account.msg_folder_root, "")
+            mark_loaded = getattr(self.gateway, "mark_folder_tree_loaded", None)
+            if callable(mark_loaded):
+                mark_loaded()
             if rows:
                 self.store.replace_folders(rows)
         except UnauthorizedError:

@@ -221,3 +221,111 @@ def test_second_gateway_replaces_cached_protocol_policy_on_real_objects(monkeypa
         assert gw2.auth_status()["rejections"] == 1
     finally:
         CachingProtocol.clear_cache()
+
+
+def _fake_folder_tree_account():
+    """Account double whose msg_folder_root.walk() caches its snapshot like
+    exchangelib's RootOfHierarchy._subfolders until account.root.clear_cache()."""
+    root_node = NS(id="F-ROOT", name="root")
+    top_node = NS(id="F-TOP", name="Top of Information Store")
+
+    def make_folder(fid, name):
+        f = NS(id=fid, name=name, folder_class="IPF.Note")
+        f.parts = [root_node, top_node, f]
+        return f
+
+    state = {
+        "server": [make_folder("F-1", "Projects")],
+        "cached": None,
+        "clears": 0,
+        "walks": 0,
+    }
+
+    def clear_cache():
+        state["clears"] += 1
+        state["cached"] = None
+
+    def walk():
+        state["walks"] += 1
+        if state["cached"] is None:
+            state["cached"] = list(state["server"])
+        return list(state["cached"])
+
+    account = NS(
+        root=NS(clear_cache=clear_cache),
+        msg_folder_root=NS(walk=walk),
+        inbox=make_folder("F-IN", "Inbox"),
+    )
+    return account, state, make_folder
+
+
+def test_folder_map_clears_exchangelib_cache_on_ttl_expiry():
+    now = [1000.0]
+    gw = EWSGateway(make_settings(), clock=lambda: now[0])
+    account, state, make_folder = _fake_folder_tree_account()
+
+    first = gw._folder_map(account)
+    assert "projects" in first
+    assert state["walks"] == 1
+    assert state["clears"] == 0
+
+    # Server adds a folder and renames an existing one.
+    state["server"] = [make_folder("F-1", "Client Projects"), make_folder("F-2", "Taxes")]
+
+    # Within the 300s TTL, cached map is reused without hitting Exchange.
+    now[0] += 100.0
+    warm = gw._folder_map(account)
+    assert warm is first
+    assert state["walks"] == 1
+    assert state["clears"] == 0
+
+    # Once TTL expires, exchangelib's folder cache is cleared before re-walking.
+    now[0] += 250.0
+    refreshed = gw._folder_map(account)
+    assert state["clears"] == 1
+    assert state["walks"] == 2
+    assert "taxes" in refreshed
+    assert "client projects" in refreshed
+    assert "projects" not in refreshed
+
+
+def test_resolve_folder_retries_after_clearing_cache_on_miss(tmp_path):
+    now = [1000.0]
+    gw = EWSGateway(make_settings(), clock=lambda: now[0])
+    account, state, make_folder = _fake_folder_tree_account()
+    aliaser = get_aliaser(str(tmp_path / "aliases"))
+
+    # Warm the folder map.
+    assert gw.resolve_folder(account, "Projects", aliaser).id == "F-1"
+    assert state["walks"] == 1
+
+    # User creates a new folder and renames Projects within the 300s TTL window.
+    now[0] += 10.0
+    state["server"] = [make_folder("F-1", "Renamed Projects"), make_folder("F-2", "New Folder")]
+
+    assert gw.resolve_folder(account, "New Folder", aliaser).id == "F-2"
+    assert gw.resolve_folder(account, "Renamed Projects", aliaser).id == "F-1"
+    assert state["walks"] == 2  # single cache-miss refresh served both lookups
+
+    # Truly missing folders still raise not_found.
+    with pytest.raises(ToolError) as excinfo:
+        gw.resolve_folder(account, "Does Not Exist", aliaser)
+    assert excinfo.value.code == "not_found"
+
+
+def test_folder_map_clears_root_cache_when_loaded_outside_folder_map(tmp_path):
+    """If list_folders/sync populated account.root._subfolders before _folder_map
+    ever ran, the first resolve_folder still clears it before walking."""
+    gw = EWSGateway(make_settings())
+    account, state, make_folder = _fake_folder_tree_account()
+    aliaser = get_aliaser(str(tmp_path / "aliases"))
+
+    # Simulate list_folders populating exchangelib's _subfolders cache.
+    account.msg_folder_root.walk()
+    gw.mark_folder_tree_loaded()
+    assert state["clears"] == 0
+
+    # A new folder is created before _folder_map has ever been populated.
+    state["server"] = [make_folder("F-1", "Projects"), make_folder("F-2", "New Folder")]
+    assert gw.resolve_folder(account, "New Folder", aliaser).id == "F-2"
+    assert state["clears"] == 1
