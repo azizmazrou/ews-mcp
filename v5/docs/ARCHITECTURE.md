@@ -179,7 +179,8 @@ short-lived read-only URI connections so reads and background sync do not block 
 `SyncEngine` in `ewsmcp/cache/sync.py` starts when `ConnectionManager` first reaches `warm`:
 
 - **Fast lane (`EWS_CACHE_SYNC_SECONDS`)**: calls Exchange `SyncFolderItems` per folder listed in
-  `EWS_CACHE_FOLDERS` within `EWS_CACHE_WINDOW_DAYS`, fetching `ITEM_FIELDS` only and never raw
+  `EWS_CACHE_FOLDERS` (well-known names or slash paths like `inbox/jira`) within
+  `EWS_CACHE_WINDOW_DAYS`, fetching `ITEM_FIELDS` only and never raw
   MIME. When `EWS_SEMANTIC_INDEX=pgvector`, synced chunks are also embedded through
   `ewsmcp/semantic.py`.
 - **Slow lane (`EWS_CACHE_HIERARCHY_SECONDS`)**: refreshes the folder tree and unread counts, the

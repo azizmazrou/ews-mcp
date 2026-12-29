@@ -1049,7 +1049,7 @@ you need guaranteed real-time Exchange state.
 
 | aspect | behaviour |
 |---|---|
-| Scope & defaults | Enabled by `EWS_CACHE_ENABLED` (default `True`). Syncs `EWS_CACHE_FOLDERS` (default `'inbox,sent'`) across `EWS_CACHE_WINDOW_DAYS` (default `365` days), plus folder counts, a `14`-day calendar window (`CALENDAR_WINDOW_DAYS = 14`, up to `200` items), and tasks. |
+| Scope & defaults | Enabled by `EWS_CACHE_ENABLED` (default `True`). Syncs `EWS_CACHE_FOLDERS` (default `'inbox,sent'`; well-known names or slash paths like `inbox/jira`) across `EWS_CACHE_WINDOW_DAYS` (default `365` days), plus folder counts, a `14`-day calendar window (`CALENDAR_WINDOW_DAYS = 14`, up to `200` items), and tasks. |
 | `source: "cache"` and `as_of` | Returned when the folder is in `EWS_CACHE_FOLDERS`, has a sync watermark, and `fresh` is `false`; `as_of` is the folder's last UTC sync watermark. |
 | `fresh: true` | Supported on `list_folders`, `search_messages`, `check_messages`, `get_message`, `get_messages`, `get_thread`, `get_mailbox_overview`, and `list_tasks`. Forces a live Exchange read (`source: "live"`). |
 | Always-live calls | `search_messages` with `folder="f:all"`, `recursive=true`, or `flag_complete`; `get_message` with `include_html=true` or `format="eml"`; `list_events`, `get_event`, `check_availability`, `get_oof_settings`, `list_rules`, and `get_attachment` (which uses a separate 10-minute in-memory text cache). |

@@ -27,8 +27,9 @@ class FakeFolder:
     """Scripted sync_items: yields the queued changes, then exposes the
     new token via item_sync_state (exchangelib contract)."""
 
-    def __init__(self, name):
+    def __init__(self, name, children=()):
         self.name = name
+        self.children = list(children)
         self.batches = []
         self.item_sync_state = None
         self.seen_tokens = []
@@ -131,6 +132,61 @@ def test_cycle_failure_degrades_not_dies(tmp_path):
     asyncio.run(one_iteration())
     assert "exchange gone" in engine.last_error
     assert engine.status()["last_error"]
+
+
+def test_path_folder_key_syncs_subfolder(tmp_path):
+    jira = FakeFolder("jira")
+    jira.queue([("create", _msg("J1", subject="Jira notice"))], "TOK-J1")
+    account = SimpleNamespace(
+        inbox=FakeFolder("Inbox", children=[jira]),
+        sent=FakeFolder("sent"), tasks=FakeFolder("tasks"),
+    )
+    engine, store = _engine(tmp_path, account, ews_cache_folders="inbox/jira")
+    asyncio.run(engine._cycle())
+    assert store.get_message("J1")["subject"] == "Jira notice"
+    assert store.get_sync_state("item:inbox/jira") == "TOK-J1"
+
+
+def test_path_folder_key_matches_child_names_case_insensitively(tmp_path):
+    jira = FakeFolder("Jira")
+    jira.queue([("create", _msg("J2", subject="Case"))], "TOK-J2")
+    account = SimpleNamespace(
+        inbox=FakeFolder("Inbox", children=[jira]),
+        sent=FakeFolder("sent"), tasks=FakeFolder("tasks"),
+    )
+    engine, store = _engine(tmp_path, account, ews_cache_folders="inbox/jira")
+    asyncio.run(engine._cycle())
+    assert store.get_message("J2") is not None
+    assert store.get_sync_state("item:inbox/jira") == "TOK-J2"
+
+
+def test_unknown_folder_key_warns_and_is_skipped(tmp_path, caplog):
+    import logging
+    account = _account()
+    account.inbox.queue([("create", _msg("M1", subject="Keep"))], "TOK-1")
+    engine, store = _engine(tmp_path, account,
+                            ews_cache_folders="inbox,nosuchfolder")
+    with caplog.at_level(logging.WARNING, logger="ewsmcp.cache.sync"):
+        asyncio.run(engine._cycle())
+    # the good key still syncs; the bad one is skipped, not fatal
+    assert store.get_message("M1")["subject"] == "Keep"
+    assert store.get_sync_state("item:inbox") == "TOK-1"
+    assert store.get_sync_state("item:nosuchfolder") is None
+    assert any("nosuchfolder" in r.message for r in caplog.records)
+
+
+def test_missing_path_segment_warns_and_is_skipped(tmp_path, caplog):
+    import logging
+    account = SimpleNamespace(
+        inbox=FakeFolder("Inbox", children=[FakeFolder("jira")]),
+        sent=FakeFolder("sent"), tasks=FakeFolder("tasks"),
+    )
+    engine, store = _engine(tmp_path, account,
+                            ews_cache_folders="inbox/missing")
+    with caplog.at_level(logging.WARNING, logger="ewsmcp.cache.sync"):
+        asyncio.run(engine._cycle())
+    assert store.get_sync_state("item:inbox/missing") is None
+    assert any("inbox/missing" in r.message for r in caplog.records)
 
 
 def test_row_from_message_cleans_body_once(tmp_path):

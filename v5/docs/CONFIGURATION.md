@@ -332,7 +332,7 @@ errors fall back to live Exchange automatically.
 | setting | default | limits | what it does |
 |---|---|---|---|
 | `EWS_CACHE_ENABLED` | `True` | - | Enable the SQLite mirror and background delta sync. When `False`, reads go live to Exchange; `waiting_on` and `find_similar` require the mirror. |
-| `EWS_CACHE_FOLDERS` | `'inbox,sent'` | - | Comma-separated well-known `Account` folder names kept warm via `SyncFolderItems`, such as `inbox`, `sent`, `drafts`, `trash`, `junk`, or `outbox`. |
+| `EWS_CACHE_FOLDERS` | `'inbox,sent'` | - | Comma-separated folders kept warm via `SyncFolderItems`: well-known `Account` folder names such as `inbox`, `sent`, `drafts`, `trash`, `junk`, or `outbox`, and slash paths below a well-known root, such as `inbox/jira`. Child names match case-insensitively; an entry that resolves to nothing is skipped with a warning. |
 | `EWS_CACHE_SYNC_SECONDS` | `45` | - | Sleep interval in seconds between mail delta-sync cycles; clamped at runtime to at least `5` s. |
 | `EWS_CACHE_HIERARCHY_SECONDS` | `600` | - | Minimum interval in seconds between slow-lane syncs of the folder tree, 14-day calendar window (up to 200 events), and tasks; clamped at runtime to at least `60` s. |
 | `EWS_CACHE_WINDOW_DAYS` | `365` | - | Age window in days for mirrored mail; delta items older than `now - EWS_CACHE_WINDOW_DAYS` are skipped after fetch. |
