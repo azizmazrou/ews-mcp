@@ -205,6 +205,29 @@ class SyncEngine:
             await self.gateway.call(self._sync_slow_lane)
             self._last_slow_ts = time.time()
 
+    def _resolve_folder(self, account: Any, key: str) -> Optional[Any]:
+        """`inbox` (well-known Account attr) or `inbox/jira` (path below a
+        well-known root, child names matched case-insensitively) → Folder.
+
+        Returns None when the key resolves to nothing — the caller warns
+        and skips, so one bad EWS_CACHE_FOLDERS entry never takes the
+        whole mirror down.
+        """
+        if "/" not in key:
+            return getattr(account, key, None)
+        head, _, rest = key.partition("/")
+        folder = getattr(account, head.lower(), None)
+        for seg in (s for s in rest.split("/") if s):
+            if folder is None:
+                return None
+            seg_l = seg.lower()
+            folder = next(
+                (child for child in list(getattr(folder, "children", None) or [])
+                 if (getattr(child, "name", "") or "").lower() == seg_l),
+                None,
+            )
+        return folder
+
     def _sync_mail_folders(self, account: Any) -> None:
         """Apply item deltas for each hot folder (runs on the EWS pool)."""
         tz = self.settings.ews_tz
@@ -213,8 +236,12 @@ class SyncEngine:
             - timedelta(days=int(self.settings.ews_cache_window_days))
         )
         for key in self.folder_keys:
-            folder = getattr(account, key, None)
+            folder = self._resolve_folder(account, key)
             if folder is None:
+                logger.warning(
+                    "cache folder %r not found on the account — skipped; "
+                    "expected a well-known name (inbox, sent, drafts, ...) "
+                    "or a path below one (inbox/jira)", key)
                 continue
             token = self.store.get_sync_state(f"item:{key}")
             upserts: List[Dict[str, Any]] = []

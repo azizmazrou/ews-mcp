@@ -159,6 +159,32 @@ def test_uncached_folder_goes_live(tmp_path):
     assert res["ok"] is False  # gateway raised → live path was chosen
 
 
+def test_subfolder_path_served_from_mirror(tmp_path):
+    """A slash path in EWS_CACHE_FOLDERS mirrors its subfolder, and a read
+    naming that path (any case) is served from the mirror, not Exchange."""
+    store = CacheStore(tmp_path / "mirror.db")
+    now = int(time.time())
+    store.upsert_messages([
+        make_row("RAW-J1", subject="Jira notice", folder="inbox/jira",
+                 sender_email="jira@corp.example", body="[Jira] ticket updated",
+                 date_ts=now - 50, conv="CJ1"),
+    ])
+    store.set_sync_state("item:inbox/jira", "TOK", now)
+    ctx = Context(
+        settings=make_settings(ews_cache_folders="inbox,sent,inbox/jira"),
+        gateway=NoTouchGateway(),
+        manager=None,
+        aliaser=get_aliaser(str(tmp_path / "alias")),
+        audit=AuditLog(str(tmp_path / "audit")),
+        cache=store,
+    )
+    build_registry(ctx)
+    res = _run(ctx, "search_messages", query="ticket", folder="Inbox/jira")
+    assert res["source"] == "cache"
+    assert res["count"] == 1
+    assert res["items"][0]["subject"] == "Jira notice"
+
+
 def test_cache_error_falls_back_to_live(tmp_path):
     account = None
     gateway = RecordingGateway()
